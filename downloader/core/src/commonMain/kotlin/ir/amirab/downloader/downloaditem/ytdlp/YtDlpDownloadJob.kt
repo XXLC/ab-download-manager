@@ -32,6 +32,7 @@ class YtDlpDownloadJob(
     private lateinit var destination: YtDlpDestination
     private val itemSaveLock = Mutex()
     private val downloadedBytes = AtomicLong(0)
+    @Volatile
     private var lastSavedDownloadItem: YtDlpDownloadItem? = null
 
     override fun getDestination(): DownloadDestination = destination
@@ -150,11 +151,19 @@ class YtDlpDownloadJob(
         downloadItem.contentLength = destination.outputFile.length()
     }
 
-    override suspend fun saveState() {
+    override suspend fun actualSaveState() {
         itemSaveLock.withLock {
             if (lastSavedDownloadItem != downloadItem) {
                 listDb.update(downloadItem)
                 lastSavedDownloadItem = downloadItem.copy()
+            }
+        }
+    }
+
+    override suspend fun actualRestoreState() {
+        itemSaveLock.withLock {
+            lastSavedDownloadItem?.let {
+                downloadItem.applyFrom(it)
             }
         }
     }
