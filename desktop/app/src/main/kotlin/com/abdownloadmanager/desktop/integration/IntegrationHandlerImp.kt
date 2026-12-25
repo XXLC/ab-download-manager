@@ -6,11 +6,13 @@ import com.abdownloadmanager.integration.IntegrationHandler
 import com.abdownloadmanager.integration.model.*
 import com.abdownloadmanager.shared.downloaderinui.BasicDownloadItem
 import com.abdownloadmanager.shared.downloaderinui.DownloaderInUiRegistry
+import com.abdownloadmanager.shared.downloaderinui.ytdlp.YtDlpDownloaderInUi
 import com.abdownloadmanager.shared.util.DownloadSystem
 import com.abdownloadmanager.shared.util.toAddDownloadCredentialsInUi
 import com.abdownloadmanager.shared.util.toAddDownloadIntegrationRequestInUi
 import ir.amirab.downloader.NewDownloadItemProps
 import ir.amirab.downloader.downloaditem.EmptyContext
+import ir.amirab.downloader.downloaditem.ytdlp.YtDlpDownloadCredentials
 import ir.amirab.downloader.queue.QueueManager
 import ir.amirab.downloader.utils.OnDuplicateStrategy
 import org.koin.core.component.KoinComponent
@@ -59,12 +61,17 @@ class IntegrationHandlerImp : IntegrationHandler, KoinComponent {
         val downloaderInUi = downloaderInUiRegistry.getDownloaderOf(
             addDownloaderInUiProps.credentials
         ) ?: error("Downloader for ${addDownloaderInUiProps.credentials::class.qualifiedName} not found")
+        val credentials = addDownloaderInUiProps.credentials
+        val name = task.name
+            ?: addDownloaderInUiProps.extraConfig.suggestedName
+            ?: (downloaderInUi as? YtDlpDownloaderInUi)
+                ?.suggestFileName(credentials as YtDlpDownloadCredentials)
+            ?: task.downloadSource.link.substringAfterLast("/")
         val downloadItem = downloaderInUi.createBareDownloadItem(
-            addDownloaderInUiProps.credentials,
+            credentials,
             basicDownloadItem = BasicDownloadItem(
                 folder = task.folder ?: appSettings.saveLocation.value,
-                name = task.name ?: addDownloaderInUiProps.extraConfig.suggestedName
-                ?: task.downloadSource.link.substringAfterLast("/"),
+                name = name,
             ),
         )
         val id = downloadSystem.addDownload(
@@ -90,5 +97,4 @@ class IntegrationHandlerImp : IntegrationHandler, KoinComponent {
         }
         return id
     }
-
 }

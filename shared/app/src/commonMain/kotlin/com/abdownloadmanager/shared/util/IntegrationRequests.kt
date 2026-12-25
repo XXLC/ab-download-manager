@@ -6,11 +6,13 @@ import com.abdownloadmanager.integration.model.AddDownloadsFromIntegration
 import com.abdownloadmanager.integration.model.HLSDownloadCredentialsFromIntegration
 import com.abdownloadmanager.integration.model.HttpDownloadCredentialsFromIntegration
 import com.abdownloadmanager.integration.model.IDownloadCredentialsFromIntegration
+import com.abdownloadmanager.integration.model.YtDlpDownloadCredentialsFromIntegration
 import com.abdownloadmanager.shared.pages.adddownload.AddDownloadCredentialsInUiProps
 import com.abdownloadmanager.shared.pages.adddownload.ImportOptions
 import com.abdownloadmanager.shared.pages.adddownload.SilentImportOptions
 import ir.amirab.downloader.downloaditem.hls.HLSDownloadCredentials
 import ir.amirab.downloader.downloaditem.http.HttpDownloadCredentials
+import ir.amirab.downloader.downloaditem.ytdlp.YtDlpDownloadCredentials
 
 @Immutable
 data class AddDownloadIntegrationRequestInUi(
@@ -55,6 +57,14 @@ fun IDownloadCredentialsFromIntegration.toAddDownloadCredentialsInUi(): AddDownl
                 link = integrationCredentials.link,
                 headers = integrationCredentials.headers,
                 downloadPage = integrationCredentials.downloadPage,
+            )
+        }
+
+        is YtDlpDownloadCredentialsFromIntegration -> {
+            YtDlpDownloadCredentials(
+                link = integrationCredentials.link,
+                downloadPage = integrationCredentials.downloadPage,
+                formatPreset = integrationCredentials.formatPreset,
             )
         }
     }
