@@ -45,38 +45,46 @@ class ProcessYtDlpClient(
         return runToEnd(listOf(exe.path, "--version"), freshPath = freshPath).trim().ifEmpty { null }
     }
 
+    override suspend fun fetchInfo(link: String, preset: YtDlpPreset): YtDlpMediaInfo {
+        return fetchInfo(link, preset, cookiesTxt = null)
+    }
+
     override suspend fun fetchInfo(
         link: String,
         preset: YtDlpPreset,
         cookiesTxt: String?,
     ): YtDlpMediaInfo {
         val (exe, freshPath) = locateYtDlpWithPath()
-        val tempCookieFile = if (!cookiesTxt.isNullOrBlank()) {
-            withContext(Dispatchers.IO) {
-                Files.createTempFile("abdm-ytdlp-cookies-", ".txt").toFile().apply {
-                    writeText(cookiesTxt, Charsets.UTF_8)
-                }
-            }
-        } else {
-            null
-        }
+        var tempCookieFile: File? = null
         try {
-            val proxyArg = resolveProxyArg(link)
-            val command = buildList {
-                add(exe.path)
-                addAll(listOf("-J", "--no-playlist", "--no-warnings", "--no-cache-dir"))
-                addAll(listOf("--extractor-retries", "3"))
-                if (proxyArg != null) {
-                    addAll(listOf("--proxy", proxyArg))
+            if (!cookiesTxt.isNullOrBlank()) {
+                tempCookieFile = withContext(Dispatchers.IO) {
+                    val created = Files.createTempFile("abdm-ytdlp-cookies-", ".txt").toFile()
+                    try {
+                        created.writeText(cookiesTxt, Charsets.UTF_8)
+                        created
+                    } catch (e: Throwable) {
+                        runCatching { created.delete() }
+                        throw e
+                    }
                 }
-                if (tempCookieFile != null) {
-                    addAll(listOf("--cookies", tempCookieFile.path))
-                }
-                addAll(preset.ytDlpArgs)
-                add("--")
-                add(link)
             }
-            val output = runToEndWithRetry(command, freshPath = freshPath)
+            val proxyCandidates = resolveProxyCandidates(link)
+            val output = runWithProxyFallbacks(proxyCandidates) { candidate ->
+                val command = buildList {
+                    add(exe.path)
+                    addAll(listOf("-J", "--no-playlist", "--no-warnings", "--no-cache-dir"))
+                    addAll(listOf("--extractor-retries", "3"))
+                    appendProxyCliArg(candidate)
+                    if (tempCookieFile != null) {
+                        addAll(listOf("--cookies", tempCookieFile.path))
+                    }
+                    addAll(preset.ytDlpArgs)
+                    add("--")
+                    add(link)
+                }
+                runToEndWithRetry(command, freshPath = freshPath, proxyCandidate = candidate)
+            }
             val json = Json.parseToJsonElement(output).jsonObject
             val title = json.string("title") ?: json.string("id") ?: link
             return YtDlpMediaInfo(
@@ -103,67 +111,67 @@ class ProcessYtDlpClient(
             request.cacheDirectory.mkdirs()
             request.resultFile.delete()
         }
-        val proxyArg = resolveProxyArg(request.link)
-        val command = buildList {
-            add(exe.path)
-            addAll(listOf("--newline", "--no-playlist", "--no-warnings", "--no-mtime"))
-            addAll(listOf("--cache-dir", request.cacheDirectory.path))
-            if (proxyArg != null) {
-                addAll(listOf("--proxy", proxyArg))
+        val proxyCandidates = resolveProxyCandidates(request.link)
+        return runWithProxyFallbacks(proxyCandidates) { candidate ->
+            val command = buildList {
+                add(exe.path)
+                addAll(listOf("--newline", "--no-playlist", "--no-warnings", "--no-mtime"))
+                addAll(listOf("--cache-dir", request.cacheDirectory.path))
+                appendProxyCliArg(candidate)
+                if (request.cookiesFile != null && request.cookiesFile.isFile) {
+                    addAll(listOf("--cookies", request.cookiesFile.path))
+                }
+                addAll(listOf("--retries", "10", "--fragment-retries", "10", "--extractor-retries", "3", "--file-access-retries", "5"))
+                addAll(listOf("--progress-template", "download:$PROGRESS_PREFIX%(progress.downloaded_bytes)s"))
+                addAll(listOf("-N", request.connections.coerceAtLeast(1).toString()))
+                if (request.speedLimit > 0) {
+                    addAll(listOf("--limit-rate", request.speedLimit.toString()))
+                }
+                addAll(request.preset.ytDlpArgs)
+                // tệp dở và tệp tạm nằm riêng trong thư mục của lượt tải, tệp hoàn chỉnh mới được chuyển ra thư mục đích
+                addAll(listOf("-P", "home:${request.outputDirectory.path}"))
+                addAll(listOf("-P", "temp:${request.tempDirectory.path}"))
+                addAll(listOf("-o", template))
+                // yt-dlp tự ghi đường dẫn tệp cuối cùng để khỏi phải đoán theo tên trong thư mục
+                addAll(listOf("--print-to-file", "after_move:filepath", request.resultFile.path))
+                add("--")
+                add(request.link)
             }
-            if (request.cookiesFile != null && request.cookiesFile.isFile) {
-                addAll(listOf("--cookies", request.cookiesFile.path))
-            }
-            addAll(listOf("--retries", "10", "--fragment-retries", "10", "--extractor-retries", "3", "--file-access-retries", "5"))
-            addAll(listOf("--progress-template", "download:$PROGRESS_PREFIX%(progress.downloaded_bytes)s"))
-            addAll(listOf("-N", request.connections.coerceAtLeast(1).toString()))
-            if (request.speedLimit > 0) {
-                addAll(listOf("--limit-rate", request.speedLimit.toString()))
-            }
-            addAll(request.preset.ytDlpArgs)
-            // tệp dở và tệp tạm nằm riêng trong thư mục của lượt tải, tệp hoàn chỉnh mới được chuyển ra thư mục đích
-            addAll(listOf("-P", "home:${request.outputDirectory.path}"))
-            addAll(listOf("-P", "temp:${request.tempDirectory.path}"))
-            addAll(listOf("-o", template))
-            // yt-dlp tự ghi đường dẫn tệp cuối cùng để khỏi phải đoán theo tên trong thư mục
-            addAll(listOf("--print-to-file", "after_move:filepath", request.resultFile.path))
-            add("--")
-            add(request.link)
-        }
-        coroutineScope {
-            val process = startProcess(command, freshPath)
-            val (stderr, stderrThread) = drainStderr(process)
-            val reader = launch(Dispatchers.IO) {
-                var finishedStreamsBytes = 0L
-                var lastCurrent = 0L
-                process.inputStream.bufferedReader().useLines { lines ->
-                    for (line in lines) {
-                        val current = parseProgress(line) ?: continue
-                        // downloaded_bytes bắt đầu lại từ 0 mỗi khi chuyển sang luồng khác (video -> audio)
-                        if (current < lastCurrent) {
-                            finishedStreamsBytes += lastCurrent
+            coroutineScope {
+                val process = startProcess(command, freshPath, candidate)
+                val (stderr, stderrThread) = drainStderr(process)
+                val reader = launch(Dispatchers.IO) {
+                    var finishedStreamsBytes = 0L
+                    var lastCurrent = 0L
+                    process.inputStream.bufferedReader().useLines { lines ->
+                        for (line in lines) {
+                            val current = parseProgress(line) ?: continue
+                            // downloaded_bytes bắt đầu lại từ 0 mỗi khi chuyển sang luồng khác (video -> audio)
+                            if (current < lastCurrent) {
+                                finishedStreamsBytes += lastCurrent
+                            }
+                            lastCurrent = current
+                            onProgress(YtDlpProgress(finishedStreamsBytes + current))
                         }
-                        lastCurrent = current
-                        onProgress(YtDlpProgress(finishedStreamsBytes + current))
                     }
                 }
-            }
-            try {
-                reader.join()
-                val exitCode = withContext(Dispatchers.IO) {
-                    val code = process.waitFor()
-                    runCatching { stderrThread.join(STDERR_JOIN_TIMEOUT_MS) }
-                    code
+                try {
+                    reader.join()
+                    val exitCode = withContext(Dispatchers.IO) {
+                        val code = process.waitFor()
+                        runCatching { stderrThread.join(STDERR_JOIN_TIMEOUT_MS) }
+                        code
+                    }
+                    if (exitCode != 0) {
+                        throw YtDlpException(errorMessage(exitCode, stderr))
+                    }
+                } finally {
+                    // khi bị hủy thì phải giết tiến trình để reader đang chặn ở readLine thoát ra được
+                    killTree(process)
                 }
-                if (exitCode != 0) {
-                    throw YtDlpException(errorMessage(exitCode, stderr))
-                }
-            } finally {
-                // khi bị hủy thì phải giết tiến trình để reader đang chặn ở readLine thoát ra được
-                killTree(process)
             }
+            withContext(Dispatchers.IO) { readFinalFile(request.resultFile) }
         }
-        return withContext(Dispatchers.IO) { readFinalFile(request.resultFile) }
     }
 
     private fun readFinalFile(resultFile: File): File? {
@@ -172,16 +180,41 @@ class ProcessYtDlpClient(
         }.getOrNull()
     }
 
+    private suspend fun <T> runWithProxyFallbacks(
+        candidates: List<ProxyCandidate>,
+        block: suspend (ProxyCandidate?) -> T,
+    ): T {
+        if (candidates.isEmpty()) {
+            return block(null)
+        }
+        var lastError: Exception? = null
+        for ((index, candidate) in candidates.withIndex()) {
+            try {
+                return block(candidate)
+            } catch (e: Exception) {
+                if (ExceptionUtils.isNormalCancellation(e) || !YtDlpErrorClassifier.isTransient(e)) {
+                    throw e
+                }
+                lastError = e
+                if (index == candidates.lastIndex) {
+                    throw e
+                }
+            }
+        }
+        throw lastError ?: YtDlpException("All proxy candidates failed")
+    }
+
     private suspend fun runToEndWithRetry(
         command: List<String>,
         freshPath: String,
+        proxyCandidate: ProxyCandidate? = null,
     ): String {
         var attempt = 0
         while (true) {
             try {
-                return runToEnd(command, freshPath = freshPath)
+                return runToEnd(command, freshPath = freshPath, proxyCandidate = proxyCandidate)
             } catch (e: Exception) {
-                if (ExceptionUtils.isNormalCancellation(e) || e is YtDlpNotFoundException) {
+                if (ExceptionUtils.isNormalCancellation(e) || !YtDlpErrorClassifier.isTransient(e)) {
                     throw e
                 }
                 if (attempt >= FETCH_INFO_MAX_RETRIES) {
@@ -201,8 +234,9 @@ class ProcessYtDlpClient(
         command: List<String>,
         freshPath: String,
         timeoutMs: Long = METADATA_TIMEOUT_MS,
+        proxyCandidate: ProxyCandidate? = null,
     ): String = coroutineScope {
-        val process = startProcess(command, freshPath)
+        val process = startProcess(command, freshPath, proxyCandidate)
         val (stderr, stderrThread) = drainStderr(process)
         try {
             withTimeout(timeoutMs) {
@@ -227,10 +261,16 @@ class ProcessYtDlpClient(
         }
     }
 
-    private suspend fun startProcess(command: List<String>, freshPath: String): Process = withContext(Dispatchers.IO) {
+    private suspend fun startProcess(
+        command: List<String>,
+        freshPath: String,
+        proxyCandidate: ProxyCandidate? = null,
+    ): Process = withContext(Dispatchers.IO) {
         val builder = ProcessBuilder(command)
+        val env = builder.environment()
         // PATH của app có thể cũ (vừa cài yt-dlp/ffmpeg/deno bằng winget) nên nạp lại từ hệ thống
-        builder.environment()[pathVariableName(builder)] = freshPath
+        env[pathVariableName(builder)] = freshPath
+        applyProxyEnvironment(env, proxyCandidate)
         try {
             builder.start()
         } catch (e: Exception) {
@@ -301,20 +341,64 @@ class ProcessYtDlpClient(
         return (this[key] as? JsonPrimitive)?.doubleOrNull
     }
 
-    internal fun resolveProxyArg(link: String): String? {
-        val provider = proxyStrategyProvider() ?: return null
+    internal sealed interface ProxyCandidate {
+        data object Direct : ProxyCandidate
+        data class ProxyUrl(
+            val url: String,
+            val hasCredentials: Boolean,
+        ) : ProxyCandidate
+    }
+
+    internal fun resolveProxyCandidates(link: String): List<ProxyCandidate> {
+        val provider = proxyStrategyProvider() ?: return emptyList()
         return when (val strategy = provider.getProxyStrategyFor(link)) {
-            ProxyStrategy.Direct -> ""
-            is ProxyStrategy.ManualProxy -> formatManualProxy(strategy.proxy)
+            ProxyStrategy.Direct -> listOf(ProxyCandidate.Direct)
+            is ProxyStrategy.ManualProxy -> listOf(
+                ProxyCandidate.ProxyUrl(
+                    url = formatManualProxy(strategy.proxy),
+                    hasCredentials = !strategy.proxy.username.isNullOrEmpty() || !strategy.proxy.password.isNullOrEmpty(),
+                )
+            )
             ProxyStrategy.UseSystem -> {
                 val selector = systemProxySelectorProvider()?.getSystemProxySelector()
                     ?: ProxySelector.getDefault()
-                selectFirstJavaProxy(selector, link)
+                selectJavaProxies(selector, link)
             }
             is ProxyStrategy.ByScript -> {
                 val selector = autoConfigurableProxyProvider()?.getAutoConfigurableProxy(strategy.scriptPath)
-                selectFirstJavaProxy(selector, link)
+                selectJavaProxies(selector, link)
             }
+        }
+    }
+
+    internal fun MutableList<String>.appendProxyCliArg(candidate: ProxyCandidate?) {
+        when (candidate) {
+            null -> Unit
+            ProxyCandidate.Direct -> addAll(listOf("--proxy", ""))
+            is ProxyCandidate.ProxyUrl -> {
+                // Không truyền URL chứa username/password qua argv để tránh lộ thông tin xác thực trong danh sách tiến trình
+                if (!candidate.hasCredentials) {
+                    addAll(listOf("--proxy", candidate.url))
+                }
+            }
+        }
+    }
+
+    internal fun applyProxyEnvironment(env: MutableMap<String, String>, candidate: ProxyCandidate?) {
+        if (candidate == null) return
+        // Xóa các biến môi trường proxy kế thừa để lựa chọn DIRECT hoặc proxy chỉ định không bị ghi đè
+        val proxyKeys = env.keys.filter { key ->
+            PROXY_ENV_KEYS.any { it.equals(key, ignoreCase = true) }
+        }
+        proxyKeys.forEach { env.remove(it) }
+
+        if (candidate is ProxyCandidate.ProxyUrl && candidate.hasCredentials) {
+            env["HTTP_PROXY"] = candidate.url
+            env["HTTPS_PROXY"] = candidate.url
+            env["ALL_PROXY"] = candidate.url
+            env["http_proxy"] = candidate.url
+            env["https_proxy"] = candidate.url
+            env["all_proxy"] = candidate.url
         }
     }
 
@@ -334,19 +418,24 @@ class ProcessYtDlpClient(
         return "$scheme://$auth$host:${proxy.port}"
     }
 
-    private fun selectFirstJavaProxy(selector: ProxySelector?, link: String): String? {
-        if (selector == null) return null
-        val uri = runCatching { URI(link) }.getOrNull() ?: return null
+    private fun selectJavaProxies(selector: ProxySelector?, link: String): List<ProxyCandidate> {
+        if (selector == null) return emptyList()
+        val uri = runCatching { URI(link) }.getOrNull() ?: return emptyList()
         val selected = runCatching { selector.select(uri) }.getOrNull().orEmpty()
-        val first = selected.firstOrNull { it.type() != Proxy.Type.DIRECT } ?: return null
-        val addr = first.address() as? InetSocketAddress ?: return null
-        val scheme = when (first.type()) {
-            Proxy.Type.HTTP -> "http"
-            Proxy.Type.SOCKS -> "socks5"
-            Proxy.Type.DIRECT, null -> return null
-        }
-        val host = formatHost(addr.hostString)
-        return "$scheme://$host:${addr.port}"
+        return selected.mapNotNull { javaProxy ->
+            when (javaProxy.type()) {
+                Proxy.Type.DIRECT -> ProxyCandidate.Direct
+                Proxy.Type.HTTP -> {
+                    val addr = javaProxy.address() as? InetSocketAddress ?: return@mapNotNull null
+                    ProxyCandidate.ProxyUrl("http://${formatHost(addr.hostString)}:${addr.port}", hasCredentials = false)
+                }
+                Proxy.Type.SOCKS -> {
+                    val addr = javaProxy.address() as? InetSocketAddress ?: return@mapNotNull null
+                    ProxyCandidate.ProxyUrl("socks5://${formatHost(addr.hostString)}:${addr.port}", hasCredentials = false)
+                }
+                null -> null
+            }
+        }.distinct()
     }
 
     private fun formatHost(host: String): String {
@@ -364,5 +453,6 @@ class ProcessYtDlpClient(
         const val STDERR_JOIN_TIMEOUT_MS = 1_000L
         const val FETCH_INFO_MAX_RETRIES = 2
         const val FETCH_INFO_RETRY_DELAY_MS = 1_500L
+        val PROXY_ENV_KEYS = listOf("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
     }
 }

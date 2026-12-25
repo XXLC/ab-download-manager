@@ -9,8 +9,10 @@ import ir.amirab.downloader.connection.proxy.Proxy
 import ir.amirab.downloader.connection.proxy.ProxyStrategy
 import ir.amirab.downloader.connection.proxy.ProxyStrategyProvider
 import ir.amirab.downloader.connection.proxy.ProxyType
+import ir.amirab.downloader.connection.proxy.SystemProxySelectorProvider
 import ir.amirab.downloader.db.IDownloadListDb
 import ir.amirab.downloader.db.IDownloadPartListDb
+import ir.amirab.downloader.downloaditem.DownloadJobStatus
 import ir.amirab.downloader.downloaditem.DownloadStatus
 import ir.amirab.downloader.downloaditem.EmptyContext
 import ir.amirab.downloader.downloaditem.IDownloadItem
@@ -21,19 +23,30 @@ import ir.amirab.downloader.utils.IDiskStat
 import ir.amirab.downloader.utils.OnDuplicateStrategy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class YtDlpConcurrencyAndQueueTest {
@@ -138,7 +151,7 @@ class YtDlpConcurrencyAndQueueTest {
 
         val client = object : YtDlpClient {
             override suspend fun installedVersion(): String = "test"
-            override suspend fun fetchInfo(link: String, preset: YtDlpPreset, cookiesTxt: String?) =
+            override suspend fun fetchInfo(link: String, preset: YtDlpPreset) =
                 YtDlpMediaInfo(link, 10.0, 1024L)
             override suspend fun download(
                 request: YtDlpDownloadRequest,
@@ -192,7 +205,7 @@ class YtDlpConcurrencyAndQueueTest {
 
         val client = object : YtDlpClient {
             override suspend fun installedVersion(): String = "test"
-            override suspend fun fetchInfo(link: String, preset: YtDlpPreset, cookiesTxt: String?) =
+            override suspend fun fetchInfo(link: String, preset: YtDlpPreset) =
                 YtDlpMediaInfo(link, 10.0, 1024L)
             override suspend fun download(
                 request: YtDlpDownloadRequest,
@@ -250,12 +263,13 @@ class YtDlpConcurrencyAndQueueTest {
     }
 
     @Test
-    fun transientErrorRetriesAutomaticallyAndNotFoundFailsImmediately() = runBlocking {
-        val attempts = AtomicInteger(0)
+    fun transientErrorRetriesAutomaticallyAndPermanentErrorsFailImmediately() = runBlocking {
+        val transientAttempts = AtomicInteger(0)
+        val permanentAttempts = AtomicInteger(0)
         val attemptTimes = CopyOnWriteArrayList<Long>()
         val client = object : YtDlpClient {
             override suspend fun installedVersion(): String = "test"
-            override suspend fun fetchInfo(link: String, preset: YtDlpPreset, cookiesTxt: String?) =
+            override suspend fun fetchInfo(link: String, preset: YtDlpPreset) =
                 YtDlpMediaInfo(link, 10.0, 1024L)
             override suspend fun download(
                 request: YtDlpDownloadRequest,
@@ -265,8 +279,12 @@ class YtDlpConcurrencyAndQueueTest {
                     throw YtDlpNotFoundException("yt-dlp not found")
                 }
                 if (request.baseName == "video-3") {
-                    attempts.incrementAndGet()
-                    throw YtDlpException("ERROR: persistent failure")
+                    transientAttempts.incrementAndGet()
+                    throw YtDlpException("ERROR: curl: (35) Recv failure: Connection was reset")
+                }
+                if (request.baseName == "video-4") {
+                    permanentAttempts.incrementAndGet()
+                    throw YtDlpException("ERROR: [youtube] testVideo004: Video unavailable")
                 }
                 attemptTimes.add(System.currentTimeMillis())
                 if (attemptTimes.size < 3) {
@@ -294,16 +312,29 @@ class YtDlpConcurrencyAndQueueTest {
             val retryId = manager.addYtDlp(outDir, 1)
             val missingId = manager.addYtDlp(outDir, 2)
             val exhaustId = manager.addYtDlp(outDir, 3)
+            val permanentId = manager.addYtDlp(outDir, 4)
 
-            queue.resume(missingId)
-            withTimeout(5_000) {
+            // Subscribe BEFORE resuming to avoid missing fast immediate OnJobCanceled emissions
+            val missingCanceled = async(start = CoroutineStart.UNDISPATCHED) {
                 manager.listOfJobsEvents
                     .filter { it is DownloadManagerEvents.OnJobCanceled && it.downloadItem.id == missingId }
                     .first()
             }
+            queue.resume(missingId)
+            withTimeout(5_000) { missingCanceled.await() }
             assertEquals(DownloadStatus.Error, manager.dlListDb.getById(missingId)?.status)
 
-            // Fails twice then succeeds on 3rd attempt (initial + 2 retries, 1s delay each)
+            val permanentCanceled = async(start = CoroutineStart.UNDISPATCHED) {
+                manager.listOfJobsEvents
+                    .filter { it is DownloadManagerEvents.OnJobCanceled && it.downloadItem.id == permanentId }
+                    .first()
+            }
+            queue.resume(permanentId)
+            withTimeout(5_000) { permanentCanceled.await() }
+            assertEquals(1, permanentAttempts.get(), "Permanent yt-dlp errors must not be retried")
+            assertEquals(DownloadStatus.Error, manager.dlListDb.getById(permanentId)?.status)
+
+            // Fails twice with transient 403 then succeeds on 3rd attempt (initial + 2 retries, 1s delay each)
             queue.resume(retryId)
             withTimeout(10_000) {
                 while (manager.dlListDb.getById(retryId)?.status != DownloadStatus.Completed) {
@@ -313,14 +344,15 @@ class YtDlpConcurrencyAndQueueTest {
             assertEquals(3, attemptTimes.size, "Should succeed after 2 configured retries")
             assertTrue(attemptTimes[1] - attemptTimes[0] >= 900L, "Retry delay should respect ytDlpRetryDelaySeconds")
 
-            // Persistent failure stops after initial attempt + 2 retries = 3 attempts total
-            queue.resume(exhaustId)
-            withTimeout(10_000) {
+            // Transient failure stops after initial attempt + 2 retries = 3 attempts total
+            val exhaustCanceled = async(start = CoroutineStart.UNDISPATCHED) {
                 manager.listOfJobsEvents
                     .filter { it is DownloadManagerEvents.OnJobCanceled && it.downloadItem.id == exhaustId }
                     .first()
             }
-            assertEquals(3, attempts.get(), "Should attempt 1 initial + 2 retries then stop with Error")
+            queue.resume(exhaustId)
+            withTimeout(10_000) { exhaustCanceled.await() }
+            assertEquals(3, transientAttempts.get(), "Should attempt 1 initial + 2 retries then stop with Error")
             assertEquals(DownloadStatus.Error, manager.dlListDb.getById(exhaustId)?.status)
         } finally {
             manager.scope.cancel()
@@ -329,12 +361,12 @@ class YtDlpConcurrencyAndQueueTest {
     }
 
     @Test
-    fun temporaryCookiesFileIsProvidedDuringDownloadAndWipedOnCompletion() = runBlocking {
-        var seenCookiesContent: String? = null
+    fun stopAllPausesRetryingJobsAndCookiesAreWipedOnFailureAndNotSerialized() = runBlocking {
         var seenCookiesFile: File? = null
+        val enteredRetry = CompletableDeferred<Unit>()
         val client = object : YtDlpClient {
             override suspend fun installedVersion(): String = "test"
-            override suspend fun fetchInfo(link: String, preset: YtDlpPreset, cookiesTxt: String?) =
+            override suspend fun fetchInfo(link: String, preset: YtDlpPreset) =
                 YtDlpMediaInfo(link, 10.0, 1024L)
 
             override suspend fun download(
@@ -342,24 +374,36 @@ class YtDlpConcurrencyAndQueueTest {
                 onProgress: suspend (YtDlpProgress) -> Unit,
             ): File {
                 seenCookiesFile = request.cookiesFile
-                seenCookiesContent = request.cookiesFile?.takeIf { it.isFile }?.readText(Charsets.UTF_8)
-                onProgress(YtDlpProgress(256L))
-                val out = File(request.outputDirectory, "${request.baseName}.mp4")
-                out.writeBytes(ByteArray(256))
-                return out
+                assertTrue(request.cookiesFile?.isFile == true, "Cookies file should exist during active download")
+                enteredRetry.complete(Unit)
+                throw YtDlpException("ERROR: HTTP Error 503: Service Unavailable")
             }
         }
 
-        val (manager, queue, tempRoot) = createHarness(client, maxConcurrent = 1)
+        val sampleCookie = "# Netscape HTTP Cookie File\n.bilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\tsecret123\n"
+        val item = YtDlpDownloadItem(
+            id = 1,
+            folder = ".",
+            name = "bili.mp4",
+            link = "https://www.bilibili.com/video/BV1GJ411x7h7",
+            cookiesTxt = sampleCookie,
+        )
+        val serialized = Json.encodeToString(item)
+        assertFalse(serialized.contains("SESSDATA"), "Session cookies must never be serialized to disk")
+
+        val (manager, queue, tempRoot) = createHarness(
+            client = client,
+            settings = DownloadSettings(ytDlpMaxRetryCount = 5, ytDlpRetryDelaySeconds = 30),
+            maxConcurrent = 1,
+        )
         try {
             val outDir = File(tempRoot, "out").apply { mkdirs() }
-            val sampleCookie = "# Netscape HTTP Cookie File\n.bilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\tabc123\n"
             val id = manager.addDownload(
                 NewDownloadItemProps(
                     downloadItem = YtDlpDownloadItem(
                         id = -1,
                         folder = outDir.path,
-                        name = "bili-video.mp4",
+                        name = "bili-retry.mp4",
                         link = "https://www.bilibili.com/video/BV1GJ411x7h7",
                         contentLength = 1024L,
                         cookiesTxt = sampleCookie,
@@ -371,14 +415,24 @@ class YtDlpConcurrencyAndQueueTest {
             )
             queue.resume(id)
             withTimeout(5_000) {
-                while (manager.dlListDb.getById(id)?.status != DownloadStatus.Completed) {
-                    kotlinx.coroutines.delay(50)
+                enteredRetry.await()
+                while (manager.getJobStatusOf(id) !is DownloadJobStatus.Retrying) {
+                    kotlinx.coroutines.delay(25)
                 }
             }
-            assertEquals(sampleCookie, seenCookiesContent)
-            assertTrue(seenCookiesFile?.exists() == false, "Temp cookies file must be deleted after completion")
+            // Temp file must already be deleted while sleeping in retry delay
+            assertFalse(seenCookiesFile?.exists() == true, "Temp cookies file must be removed right after attempt ends")
+
+            // stopAll must pause jobs in Retrying status too and wipe in-memory cookies
+            manager.stopAll()
+            withTimeout(5_000) {
+                while (manager.getJobStatusOf(id) is DownloadJobStatus.IsActive) {
+                    kotlinx.coroutines.delay(25)
+                }
+            }
             val savedItem = manager.dlListDb.getById(id) as YtDlpDownloadItem
-            assertEquals(null, savedItem.cookiesTxt, "Cookies must not remain persisted after completion")
+            assertEquals(null, savedItem.cookiesTxt, "Cookies must be cleared on pause/stopAll")
+            assertFalse(seenCookiesFile?.exists() == true, "Temp cookies file must not remain on disk")
         } finally {
             manager.scope.cancel()
             tempRoot.deleteRecursively()
@@ -386,7 +440,54 @@ class YtDlpConcurrencyAndQueueTest {
     }
 
     @Test
-    fun processYtDlpClientResolvesProxyStrategiesToCliArgs() {
+    fun concurrentResumesDoNotCreateDuplicateJobs() = runBlocking {
+        val startGate = CompletableDeferred<Unit>()
+        val client = object : YtDlpClient {
+            override suspend fun installedVersion(): String = "test"
+            override suspend fun fetchInfo(link: String, preset: YtDlpPreset) =
+                YtDlpMediaInfo(link, 10.0, 1024L)
+
+            override suspend fun download(
+                request: YtDlpDownloadRequest,
+                onProgress: suspend (YtDlpProgress) -> Unit,
+            ): File {
+                startGate.await()
+                val out = File(request.outputDirectory, "${request.baseName}.mp4")
+                out.writeBytes(ByteArray(128))
+                return out
+            }
+        }
+        val (manager, _, tempRoot) = createHarness(client, maxConcurrent = 2)
+        try {
+            val outDir = File(tempRoot, "out").apply { mkdirs() }
+            val item = YtDlpDownloadItem(
+                id = 99L,
+                folder = outDir.path,
+                name = "concurrent-resume.mp4",
+                link = "https://www.youtube.com/watch?v=testVideo099",
+                contentLength = 128L,
+            )
+            // Insert directly into DB without creating job yet, then resume concurrently
+            manager.dlListDb.add(item)
+            (1..8).map {
+                async { manager.resume(99L) }
+            }.awaitAll()
+
+            assertEquals(1, manager.downloadJobs.count { it.id == 99L }, "Only one job may exist per download ID")
+            startGate.complete(Unit)
+            withTimeout(5_000) {
+                while (manager.dlListDb.getById(99L)?.status != DownloadStatus.Completed) {
+                    kotlinx.coroutines.delay(25)
+                }
+            }
+        } finally {
+            manager.scope.cancel()
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun processYtDlpClientResolvesProxyOrderCredentialsAndDirectIsolation() {
         val directClient = ProcessYtDlpClient(
             proxyStrategyProvider = {
                 object : ProxyStrategyProvider {
@@ -394,9 +495,17 @@ class YtDlpConcurrencyAndQueueTest {
                 }
             }
         )
-        assertEquals("", directClient.resolveProxyArg("https://www.pornhub.com/view_video.php?viewkey=abc"))
+        val directCandidates = directClient.resolveProxyCandidates("https://www.pornhub.com/view_video.php?viewkey=abc")
+        assertEquals(listOf(ProcessYtDlpClient.ProxyCandidate.Direct), directCandidates)
+        val directEnv = mutableMapOf("HTTP_PROXY" to "http://inherited:8080", "https_proxy" to "http://inherited:8080")
+        directClient.applyProxyEnvironment(directEnv, directCandidates.first())
+        assertTrue(directEnv.isEmpty(), "Inherited proxy env vars must be cleared for Direct")
+        val directArgs = mutableListOf<String>()
+        with(directClient) { directArgs.appendProxyCliArg(directCandidates.first()) }
+        assertEquals(listOf("--proxy", ""), directArgs)
 
-        val httpClient = ProcessYtDlpClient(
+        // Authenticated manual proxy must NOT appear in CLI argv; must be passed via process environment
+        val authHttpClient = ProcessYtDlpClient(
             proxyStrategyProvider = {
                 object : ProxyStrategyProvider {
                     override fun getProxyStrategyFor(url: String) = ProxyStrategy.ManualProxy(
@@ -405,23 +514,47 @@ class YtDlpConcurrencyAndQueueTest {
                 }
             }
         )
+        val authCandidates = authHttpClient.resolveProxyCandidates("https://www.pornhub.com/view_video.php?viewkey=abc")
         assertEquals(
-            "http://user%20name:p%40ss@127.0.0.1:7890",
-            httpClient.resolveProxyArg("https://www.pornhub.com/view_video.php?viewkey=abc"),
+            listOf(ProcessYtDlpClient.ProxyCandidate.ProxyUrl("http://user%20name:p%40ss@127.0.0.1:7890", hasCredentials = true)),
+            authCandidates,
         )
+        val authArgs = mutableListOf<String>()
+        with(authHttpClient) { authArgs.appendProxyCliArg(authCandidates.first()) }
+        assertTrue(authArgs.isEmpty(), "Authenticated proxy credentials must not be exposed in CLI argv")
+        val authEnv = mutableMapOf<String, String>()
+        authHttpClient.applyProxyEnvironment(authEnv, authCandidates.first())
+        assertEquals("http://user%20name:p%40ss@127.0.0.1:7890", authEnv["ALL_PROXY"])
 
-        val socksClient = ProcessYtDlpClient(
+        // System/PAC selector must preserve DIRECT and ordered fallback proxies
+        val orderedSelector = object : ProxySelector() {
+            override fun select(uri: URI): MutableList<java.net.Proxy> = mutableListOf(
+                java.net.Proxy.NO_PROXY,
+                java.net.Proxy(java.net.Proxy.Type.HTTP, InetSocketAddress.createUnresolved("127.0.0.1", 8080)),
+                java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress.createUnresolved("127.0.0.1", 10808)),
+            )
+
+            override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) = Unit
+        }
+        val systemClient = ProcessYtDlpClient(
             proxyStrategyProvider = {
                 object : ProxyStrategyProvider {
-                    override fun getProxyStrategyFor(url: String) = ProxyStrategy.ManualProxy(
-                        Proxy(ProxyType.SOCKS, "127.0.0.1", 10808, null, null)
-                    )
+                    override fun getProxyStrategyFor(url: String) = ProxyStrategy.UseSystem
                 }
-            }
+            },
+            systemProxySelectorProvider = {
+                object : SystemProxySelectorProvider {
+                    override fun getSystemProxySelector(): ProxySelector = orderedSelector
+                }
+            },
         )
         assertEquals(
-            "socks5://127.0.0.1:10808",
-            socksClient.resolveProxyArg("https://www.pornhub.com/view_video.php?viewkey=abc"),
+            listOf(
+                ProcessYtDlpClient.ProxyCandidate.Direct,
+                ProcessYtDlpClient.ProxyCandidate.ProxyUrl("http://127.0.0.1:8080", hasCredentials = false),
+                ProcessYtDlpClient.ProxyCandidate.ProxyUrl("socks5://127.0.0.1:10808", hasCredentials = false),
+            ),
+            systemClient.resolveProxyCandidates("https://www.pornhub.com/view_video.php?viewkey=abc"),
         )
     }
 }

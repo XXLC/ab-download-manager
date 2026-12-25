@@ -2,6 +2,7 @@ package com.abdownloadmanager.shared.storage.appsettings
 
 import com.abdownloadmanager.shared.storage.SpeedLimitMode
 import com.abdownloadmanager.shared.storage.SupportedSizeUnits
+import ir.amirab.downloader.DownloadSettings
 import ir.amirab.util.config.datastore.SettingsTypeSafeSchema
 
 expect class PlatformAppSettingsModel : IAppSettingsModel
@@ -21,7 +22,9 @@ interface IAppSettingsModel {
     val maxConcurrentDownloads: Int
     val maxDownloadRetryCount: Int
     val ytDlpMaxRetryCount: Int
+        get() = DownloadSettings.DEFAULT_YTDLP_MAX_RETRY_COUNT
     val ytDlpRetryDelaySeconds: Int
+        get() = DownloadSettings.DEFAULT_YTDLP_RETRY_DELAY_SECONDS
     val dynamicPartCreation: Boolean
     val useServerLastModifiedTime: Boolean
     val appendExtensionToIncompleteDownloads: Boolean

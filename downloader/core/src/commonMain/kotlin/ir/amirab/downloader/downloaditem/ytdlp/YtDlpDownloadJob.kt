@@ -41,6 +41,12 @@ class YtDlpDownloadJob(
     @Volatile
     private var lastSavedDownloadItem: YtDlpDownloadItem? = null
 
+    init {
+        scope.coroutineContext.job.invokeOnCompletion {
+            clearSessionCookies()
+        }
+    }
+
     override fun getDestination(): DownloadDestination = destination
 
     override suspend fun actualBoot() {
@@ -73,16 +79,20 @@ class YtDlpDownloadJob(
                     destination.prepareDestinationFolder()
                     val cookiesFile = prepareCookiesFile()
                     var started = false
-                    val finalFile = client.download(createRequest(cookiesFile)) { progress ->
-                        downloadedBytes.set(progress.downloadedBytes)
-                        // contentLength là ước lượng từ lúc kiểm tra link, nới ra để phần trăm không vượt 100%
-                        if (downloadItem.contentLength > 0 && progress.downloadedBytes > downloadItem.contentLength) {
-                            downloadItem.contentLength = progress.downloadedBytes
+                    val finalFile = try {
+                        client.download(createRequest(cookiesFile)) { progress ->
+                            downloadedBytes.set(progress.downloadedBytes)
+                            // contentLength là ước lượng từ lúc kiểm tra link, nới ra để phần trăm không vượt 100%
+                            if (downloadItem.contentLength > 0 && progress.downloadedBytes > downloadItem.contentLength) {
+                                downloadItem.contentLength = progress.downloadedBytes
+                            }
+                            if (!started) {
+                                started = true
+                                markAsDownloading()
+                            }
                         }
-                        if (!started) {
-                            started = true
-                            markAsDownloading()
-                        }
+                    } finally {
+                        deleteCookiesFileOnDisk()
                     }
                     adoptActualOutputName(finalFile)
                     onDownloadFinished()
@@ -94,7 +104,7 @@ class YtDlpDownloadJob(
                     }
                     val maxRetries = downloadManager.settings.ytDlpMaxRetryCount.coerceAtLeast(0)
                     val retryDelayMs = downloadManager.settings.ytDlpRetryDelaySeconds.coerceAtLeast(1) * 1_000L
-                    val canRetry = e !is YtDlpNotFoundException && retryCount < maxRetries
+                    val canRetry = YtDlpErrorClassifier.isTransient(e) && retryCount < maxRetries
                     if (canRetry) {
                         retryCount++
                         isFirstAttempt = false
@@ -125,8 +135,13 @@ class YtDlpDownloadJob(
         return withContext(Dispatchers.IO) {
             if (!raw.isNullOrBlank()) {
                 file.parentFile?.mkdirs()
-                file.writeText(raw, Charsets.UTF_8)
-                file
+                try {
+                    file.writeText(raw, Charsets.UTF_8)
+                    file
+                } catch (e: Throwable) {
+                    runCatching { file.delete() }
+                    throw e
+                }
             } else {
                 if (file.exists()) {
                     file.delete()
@@ -134,6 +149,17 @@ class YtDlpDownloadJob(
                 null
             }
         }
+    }
+
+    private fun deleteCookiesFileOnDisk() {
+        if (::destination.isInitialized) {
+            runCatching { destination.cookiesFile.delete() }
+        }
+    }
+
+    private fun clearSessionCookies() {
+        downloadItem.cookiesTxt = null
+        deleteCookiesFileOnDisk()
     }
 
     private fun createRequest(cookiesFile: File?): YtDlpDownloadRequest {
@@ -174,11 +200,13 @@ class YtDlpDownloadJob(
         }
         activeDownloadScope?.coroutineContext?.job?.cancelAndJoin()
         activeDownloadScope = null
+        clearSessionCookies()
         onDownloadCanceled(throwable)
     }
 
     override suspend fun reset() {
         pause()
+        clearSessionCookies()
         destination.cleanUpJunkFiles()
         destination.deleteOutputFile()
         downloadedBytes.set(0)
@@ -200,9 +228,7 @@ class YtDlpDownloadJob(
 
     override fun onDownloadFinishedBeforeSave() {
         downloadItem.contentLength = destination.outputFile.length()
-        // Xóa cookie tạm ngay sau khi tải xong để không lưu lâu dài trên đĩa
-        downloadItem.cookiesTxt = null
-        runCatching { destination.cookiesFile.delete() }
+        clearSessionCookies()
     }
 
     override suspend fun actualSaveState() {

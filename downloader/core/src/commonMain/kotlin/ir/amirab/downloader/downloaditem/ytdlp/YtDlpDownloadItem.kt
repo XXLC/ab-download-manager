@@ -8,6 +8,7 @@ import ir.amirab.downloader.downloaditem.IDownloadItem
 import ir.amirab.util.HttpUrlUtils
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 @Serializable
 @SerialName("ytdlp")
@@ -26,6 +27,7 @@ data class YtDlpDownloadItem(
     override var speedLimit: Long = 0,
     override var fileChecksum: String? = null,
     override var formatPreset: String = YtDlpPreset.Default.id,
+    @Transient
     override var cookiesTxt: String? = null,
 ) : IDownloadItem, IYtDlpCredentials {
     override fun copy(

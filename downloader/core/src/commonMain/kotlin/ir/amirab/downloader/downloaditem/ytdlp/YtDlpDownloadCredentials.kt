@@ -10,8 +10,9 @@ import kotlinx.serialization.Serializable
 interface IYtDlpCredentials : IDownloadCredentials {
     /** id của [YtDlpPreset] */
     val formatPreset: String
-    /** nội dung cookies Netscape tạm cho yt-dlp (tùy chọn, tự xóa sau khi tải xong) */
+    /** nội dung cookies Netscape tạm cho yt-dlp (tùy chọn, không lưu xuống đĩa và tự xóa khi dừng) */
     val cookiesTxt: String?
+        get() = null
 }
 
 @Serializable
