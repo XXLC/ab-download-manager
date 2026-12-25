@@ -28,5 +28,10 @@ kotlin {
                 api("io.lindstrom:m3u8-parser:0.29")
             }
         }
+        getByName("desktopTest") {
+            dependencies {
+                implementation(kotlin("test"))
+            }
+        }
     }
 }

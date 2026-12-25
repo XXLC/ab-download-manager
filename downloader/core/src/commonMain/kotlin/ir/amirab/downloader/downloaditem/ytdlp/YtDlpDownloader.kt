@@ -26,6 +26,7 @@ class YtDlpDownloader(
             link = item.link,
             downloadPage = item.downloadPage,
             formatPreset = item.formatPreset,
+            cookiesTxt = item.cookiesTxt,
         )
     }
 

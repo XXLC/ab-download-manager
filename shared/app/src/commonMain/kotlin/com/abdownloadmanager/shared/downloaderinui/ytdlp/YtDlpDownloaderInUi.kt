@@ -135,7 +135,7 @@ class YtDlpDownloaderInUi(
      */
     suspend fun suggestFileName(credentials: YtDlpDownloadCredentials): String {
         val preset = YtDlpPreset.fromId(credentials.formatPreset)
-        val info = downloader.client.fetchInfo(credentials.link, preset)
+        val info = downloader.client.fetchInfo(credentials.link, preset, credentials.cookiesTxt)
         return YtDlpLinkChecker.fileNameFor(info.title, preset)
     }
 
@@ -196,7 +196,7 @@ class YtDlpDownloaderInUi(
 
     private companion object {
         val VIDEO_SITES = Regex(
-            """^https?://([\w-]+\.)*(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|twitch\.tv|tiktok\.com|bilibili\.com|soundcloud\.com)(/|\?|$)""",
+            """^https?://([\w-]+\.)*(youtube\.com|youtu\.be|pornhub\.com|pornhubpremium\.com|pornhub\.org|bilibili\.com|b23\.tv|bilibili\.tv|vimeo\.com|dailymotion\.com|twitch\.tv|tiktok\.com|soundcloud\.com)(/|\?|$)""",
             RegexOption.IGNORE_CASE,
         )
     }

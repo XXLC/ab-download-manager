@@ -178,6 +178,13 @@ class DesktopSettingsComponent(
                         )
                     ),
                     ConfigurableGroup(
+                        groupTitle = MutableStateFlow("yt-dlp".asStringSource()),
+                        nestedConfigurable = listOf(
+                            CommonSettings.ytDlpMaxRetryCount(appRepository),
+                            CommonSettings.ytDlpRetryDelaySeconds(appRepository),
+                        )
+                    ),
+                    ConfigurableGroup(
                         nestedConfigurable = listOf(
                             CommonSettings.perHostSettings(perHostSettingsPageManager),
                             CommonSettings.blockAddWhenLoading(appSettings),

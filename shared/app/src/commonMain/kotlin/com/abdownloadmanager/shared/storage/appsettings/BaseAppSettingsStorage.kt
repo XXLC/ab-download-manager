@@ -4,6 +4,7 @@ import com.abdownloadmanager.shared.storage.SpeedLimitMode
 import com.abdownloadmanager.shared.storage.SupportedSizeUnits
 import com.abdownloadmanager.shared.ui.theme.ThemeSettingsStorage
 import com.abdownloadmanager.shared.util.notification.INotificationSettingsStorage
+import ir.amirab.downloader.DownloadSettings
 import ir.amirab.util.compose.localizationmanager.LanguageStorage
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -28,6 +29,10 @@ interface BaseAppSettingsStorage :
     val useSparseFileAllocation: MutableStateFlow<Boolean>
     val useAverageSpeed: MutableStateFlow<Boolean>
     val maxDownloadRetryCount: MutableStateFlow<Int>
+    val ytDlpMaxRetryCount: MutableStateFlow<Int>
+        get() = MutableStateFlow(DownloadSettings.DEFAULT_YTDLP_MAX_RETRY_COUNT)
+    val ytDlpRetryDelaySeconds: MutableStateFlow<Int>
+        get() = MutableStateFlow(DownloadSettings.DEFAULT_YTDLP_RETRY_DELAY_SECONDS)
     val showDownloadProgressDialog: MutableStateFlow<Boolean>
     val showDownloadCompletionDialog: MutableStateFlow<Boolean>
     val useSpeedLimit: MutableStateFlow<SpeedLimitMode>

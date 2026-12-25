@@ -27,6 +27,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import ir.amirab.downloader.utils.speedlimiter.SpeedLimiter
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 class DownloadManager(
     val dlListDb: IDownloadListDb,
@@ -61,6 +62,7 @@ class DownloadManager(
         }
     }
 
+    @Volatile
     var downloadJobs = listOf<DownloadJob>()
         private set
 
@@ -143,14 +145,25 @@ class DownloadManager(
     }
 
     private val jobModificationLock = Any()
+
+    private fun getJobsSnapshot(): List<DownloadJob> = synchronized(jobModificationLock) {
+        downloadJobs
+    }
+
+    private fun getOrCreateJob(downloadItem: IDownloadItem): Pair<DownloadJob, Boolean> {
+        synchronized(jobModificationLock) {
+            downloadJobs.find { it.id == downloadItem.id }?.let { return it to false }
+            val job = downloaderRegistry.createJob(
+                downloadItem,
+                this,
+            )
+            downloadJobs = downloadJobs + job
+            return job to true
+        }
+    }
+
     private fun createJob(downloadItem: IDownloadItem): DownloadJob {
-        val job = downloaderRegistry.createJob(
-            downloadItem,
-            this,
-        )
-//        thisLogger().info("download job for $id created")
-        downloadJobs = downloadJobs + job
-        return job
+        return getOrCreateJob(downloadItem).first
     }
 
     suspend fun deleteDownload(
@@ -160,8 +173,9 @@ class DownloadManager(
     ) {
         kotlin.runCatching { pause(id) }
         val itemToDelete = dlListDb.getById(id) ?: return
-        val job = getDownloadJob(id) ?: run {
-            createJob(itemToDelete).apply { boot() }
+        val (job, created) = getOrCreateJob(itemToDelete)
+        if (created) {
+            job.boot()
         }
         // at this point: job will be created (and booted) if it was not created before
         contextContainer.updateContext(id) { it + context }
@@ -185,15 +199,14 @@ class DownloadManager(
     private fun deleteJob(
         id: Long,
     ) {
-        synchronized(jobModificationLock) {
-            val jobToDelete = downloadJobs.find {
-                it.id == id
+        val jobToDelete = synchronized(jobModificationLock) {
+            val found = downloadJobs.find { it.id == id }
+            if (found != null) {
+                downloadJobs = downloadJobs.minusElement(found)
             }
-            jobToDelete?.let {
-                it.close()
-                downloadJobs = downloadJobs.minusElement(it)
-            }
+            found
         }
+        jobToDelete?.close()
     }
 
     suspend fun pause(id: Long, context: DownloadItemContext = EmptyContext) {
@@ -203,11 +216,7 @@ class DownloadManager(
     }
 
     suspend fun resume(id: Long, context: DownloadItemContext = EmptyContext) {
-        val job = getDownloadJob(id) ?: run {
-            dlListDb.getById(id)?.let {
-                createJob(it)
-            }
-        }
+        val job = getDownloadJob(id) ?: dlListDb.getById(id)?.let { getOrCreateJob(it).first }
         job?.let {
             contextContainer.updateContext(id) { it + context }
             it.resume()
@@ -215,11 +224,7 @@ class DownloadManager(
     }
 
     suspend fun reset(id: Long, context: DownloadItemContext = EmptyContext) {
-        val job = getDownloadJob(id) ?: run {
-            dlListDb.getById(id)?.let {
-                createJob(it)
-            }
-        }
+        val job = getDownloadJob(id) ?: dlListDb.getById(id)?.let { getOrCreateJob(it).first }
         job?.let {
             contextContainer.updateContext(id) { it + context }
             it.reset()
@@ -227,15 +232,8 @@ class DownloadManager(
     }
 
     private fun getDownloadJob(id: Long): DownloadJob? {
-//        thisLogger().info("finding job for $id")
-        return downloadJobs.find {
-            it.id == id
-        }.also {
-            if (it == null) {
-//                thisLogger().info("there is no job for dl_$id")
-            } else {
-//                thisLogger().info("job found for dl_$id")
-            }
+        return synchronized(jobModificationLock) {
+            downloadJobs.find { it.id == id }
         }
     }
 
@@ -313,17 +311,16 @@ class DownloadManager(
     }
 
     override fun canActivateJob(id: Long): Boolean {
-        val job = downloadJobs.find { id == it.id }
+        val job = getDownloadJob(id)
         val status = job?.status?.value
-//        println("job status $status")
         return status is DownloadJobStatus.CanBeResumed
     }
 
     suspend fun stopAll(
         context: DownloadItemContext = EmptyContext,
     ) {
-        downloadJobs.filter {
-            it.status.value == DownloadJobStatus.Downloading
+        getJobsSnapshot().filter {
+            it.status.value is DownloadJobStatus.IsActive
         }.map {
             scope.async {
                 pause(it.id, context)
@@ -332,9 +329,9 @@ class DownloadManager(
     }
 
     fun getActiveCount(): Int {
-        return downloadJobs.filter {
+        return getJobsSnapshot().count {
             it.status.value is DownloadJobStatus.IsActive
-        }.size
+        }
     }
 
     fun calculateOutputFile(downloadItem: IDownloadItem): File {
@@ -342,9 +339,7 @@ class DownloadManager(
     }
 
     fun getJobStatusOf(id: Long): DownloadJobStatus? {
-        return downloadJobs.find {
-            it.id == id
-        }?.status?.value
+        return getDownloadJob(id)?.status?.value
     }
 
     override val listOfJobsEvents: MutableSharedFlow<DownloadManagerEvents> =
@@ -357,7 +352,7 @@ class DownloadManager(
     }
 
     fun reloadSetting() {
-        for (downloadJob in downloadJobs) {
+        for (downloadJob in getJobsSnapshot()) {
             downloadJob.reloadSettings()
         }
     }
@@ -367,13 +362,13 @@ class DownloadManager(
         downloadJobExtraConfig: DownloadJobExtraConfig?,
         updater: (IDownloadItem) -> Unit,
     ) {
-        var wasCreated = false
-        val job = getDownloadJob(id) ?: run {
-            dlListDb.getById(id)?.let {
-                wasCreated = true
-                createJob(it)
-            }
-        } ?: return
+        val existing = getDownloadJob(id)
+        val (job, wasCreated) = if (existing != null) {
+            existing to false
+        } else {
+            val item = dlListDb.getById(id) ?: return
+            getOrCreateJob(item)
+        }
         val updated = job.changeConfig(updater, downloadJobExtraConfig)
         if (wasCreated && updated.status == DownloadStatus.Completed) {
             deleteJob(job.id)
@@ -384,9 +379,9 @@ class DownloadManager(
 }
 
 private class ContextProvider {
-    val contexts = mutableMapOf<Long, DownloadItemContext>()
+    val contexts = ConcurrentHashMap<Long, DownloadItemContext>()
     fun getContext(id: Long): DownloadItemContext {
-        return contexts.getOrDefault(id, EmptyContext)
+        return contexts[id] ?: EmptyContext
     }
 
     fun setContext(id: Long, context: DownloadItemContext) {
@@ -402,6 +397,9 @@ private class ContextProvider {
     }
 
     fun updateContext(id: Long, block: (DownloadItemContext) -> DownloadItemContext) {
-        setContext(id, getContext(id).let(block))
+        contexts.compute(id) { _, existing ->
+            val updated = block(existing ?: EmptyContext)
+            updated.takeUnless { it == EmptyContext }
+        }
     }
 }

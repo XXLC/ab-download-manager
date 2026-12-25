@@ -70,6 +70,8 @@ open class BaseAppRepository(
     val appendExtensionToIncompleteDownloads = appSettings.appendExtensionToIncompleteDownloads
     val useSparseFileAllocation = appSettings.useSparseFileAllocation
     val maxDownloadRetryCount = appSettings.maxDownloadRetryCount
+    val ytDlpMaxRetryCount = appSettings.ytDlpMaxRetryCount
+    val ytDlpRetryDelaySeconds = appSettings.ytDlpRetryDelaySeconds
     val useAverageSpeed = appSettings.useAverageSpeed
     val saveLocation = appSettings.defaultDownloadFolder
     val apiEnabled = appSettings.apiEnabled
@@ -109,6 +111,8 @@ open class BaseAppRepository(
         downloadSettings.appendExtensionToIncompleteDownloads = appendExtensionToIncompleteDownloads.value
         downloadSettings.useSparseFileAllocation = useSparseFileAllocation.value
         downloadSettings.maxDownloadRetryCount = maxDownloadRetryCount.value
+        downloadSettings.ytDlpMaxRetryCount = ytDlpMaxRetryCount.value
+        downloadSettings.ytDlpRetryDelaySeconds = ytDlpRetryDelaySeconds.value
         downloadSettings.globalSpeedLimit = speedLimiter.value
     }
 
@@ -192,6 +196,18 @@ open class BaseAppRepository(
             .debounce(500.milliseconds)
             .onEach {
                 downloadSettings.maxDownloadRetryCount = it
+                downloadManager.reloadSetting()
+            }.launchIn(scope)
+        ytDlpMaxRetryCount
+            .debounce(500.milliseconds)
+            .onEach {
+                downloadSettings.ytDlpMaxRetryCount = it
+                downloadManager.reloadSetting()
+            }.launchIn(scope)
+        ytDlpRetryDelaySeconds
+            .debounce(500.milliseconds)
+            .onEach {
+                downloadSettings.ytDlpRetryDelaySeconds = it
                 downloadManager.reloadSetting()
             }.launchIn(scope)
         trackDeletedFilesOnDisk

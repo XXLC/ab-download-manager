@@ -20,6 +20,8 @@ abstract class DefaultAppSettings {
     open val threadCount: Int get() = DownloadSettings.DEFAULT_THREAD_COUNT
     open val maxConcurrentDownloads: Int get() = 3
     open val maxDownloadRetryCount: Int get() = 3
+    open val ytDlpMaxRetryCount: Int get() = DownloadSettings.DEFAULT_YTDLP_MAX_RETRY_COUNT
+    open val ytDlpRetryDelaySeconds: Int get() = DownloadSettings.DEFAULT_YTDLP_RETRY_DELAY_SECONDS
     open val dynamicPartCreation: Boolean get() = true
     open val useServerLastModifiedTime: Boolean get() = false
     open val appendExtensionToIncompleteDownloads: Boolean get() = false

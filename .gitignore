@@ -9,3 +9,8 @@ local.properties
 
 # Ignore android keystores
 *.jks
+
+# Ignore IDE build output and JVM crash logs
+bin/
+hs_err_pid*.log
+replay_pid*.log

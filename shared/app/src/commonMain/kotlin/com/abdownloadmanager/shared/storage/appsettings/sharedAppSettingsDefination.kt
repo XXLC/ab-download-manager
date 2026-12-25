@@ -38,6 +38,15 @@ object BaseAppSettingsDefinition {
             .range(0, MaximumDownloadRetriesLimitation.MAX_ALLOWED_RETRIES).catch(
                 PlatformDefaultSettings::maxDownloadRetryCount
             )
+        prop(IAppSettingsModel::ytDlpMaxRetryCount) bind S.int()
+            .range(0, DownloadSettings.MAX_ALLOWED_YTDLP_RETRY_COUNT)
+            .catch(PlatformDefaultSettings::ytDlpMaxRetryCount)
+        prop(IAppSettingsModel::ytDlpRetryDelaySeconds) bind S.int()
+            .range(
+                DownloadSettings.MIN_ALLOWED_YTDLP_RETRY_DELAY_SECONDS,
+                DownloadSettings.MAX_ALLOWED_YTDLP_RETRY_DELAY_SECONDS,
+            )
+            .catch(PlatformDefaultSettings::ytDlpRetryDelaySeconds)
         prop(IAppSettingsModel::dynamicPartCreation) bind S.boolean()
             .catch(PlatformDefaultSettings::dynamicPartCreation)
         prop(IAppSettingsModel::useServerLastModifiedTime) bind S.boolean()
