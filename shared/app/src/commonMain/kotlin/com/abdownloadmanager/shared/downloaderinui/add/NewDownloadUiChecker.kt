@@ -40,6 +40,11 @@ abstract class NewDownloadUiChecker<
     val name = MutableStateFlow(initialName)
     val folder = MutableStateFlow(initialFolder)
 
+    // Giữ tên được truyền sẵn (ví dụ tiêu đề video từ extension) để LinkChecker không ghi đè
+    // bằng tên tệp kỹ thuật từ URL CDN (như 1080P_4000K_xxxx.mp4), cho tới khi người dùng đổi link.
+    private var keepProvidedInitialName = initialName.isNotBlank()
+    private var lastCheckedLink = initialCredentials.link
+
     protected val linkChecker = linkCheckerFactory.createLinkChecker(credentials.value)
     protected val newDownloadChecker = NewDownloadChecker(
         linkChecker = linkChecker,
@@ -111,13 +116,19 @@ abstract class NewDownloadUiChecker<
 
         linkChecker.suggestedName
             .onEach {
-                it?.let { name ->
-                    this.name.update { name }
+                it?.let { suggested ->
+                    if (!keepProvidedInitialName || this.name.value.isBlank()) {
+                        this.name.update { suggested }
+                    }
                 }
             }.launchIn(scope)
 
 
         credentials.onEach { credentials ->
+            if (credentials.link != lastCheckedLink) {
+                keepProvidedInitialName = false
+                lastCheckedLink = credentials.link
+            }
             linkChecker.credentials.update { credentials }
             scheduleRefresh(alsoRecheckLink = true)
         }.launchIn(scope)

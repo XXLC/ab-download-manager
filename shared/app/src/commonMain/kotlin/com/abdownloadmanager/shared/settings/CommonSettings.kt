@@ -117,6 +117,41 @@ object CommonSettings {
         )
     }
 
+    fun ytDlpMaxRetryCount(appRepository: BaseAppRepository): IntConfigurable {
+        return IntConfigurable(
+            title = "yt-dlp auto-resume retries".asStringSource(),
+            description = "Maximum number of automatic resume attempts when a yt-dlp download fails (0 disables auto-resume).".asStringSource(),
+            backedBy = appRepository.ytDlpMaxRetryCount,
+            range = 0..DownloadSettings.MAX_ALLOWED_YTDLP_RETRY_COUNT,
+            renderMode = IntConfigurable.RenderMode.TextField,
+            describe = {
+                if (it == 0) {
+                    Res.string.settings_download_max_retries_count_describe_no_retries.asStringSource()
+                } else {
+                    Res.string.settings_download_max_retries_count_describe_n_retries
+                        .asStringSourceWithARgs(
+                            Res.string.settings_download_max_retries_count_describe_n_retries_createArgs(
+                                count = "$it"
+                            )
+                        )
+                }
+            },
+        )
+    }
+
+    fun ytDlpRetryDelaySeconds(appRepository: BaseAppRepository): IntConfigurable {
+        return IntConfigurable(
+            title = "yt-dlp auto-resume delay (seconds)".asStringSource(),
+            description = "Wait time in seconds before automatically resuming a failed yt-dlp download.".asStringSource(),
+            backedBy = appRepository.ytDlpRetryDelaySeconds,
+            range = DownloadSettings.MIN_ALLOWED_YTDLP_RETRY_DELAY_SECONDS..DownloadSettings.MAX_ALLOWED_YTDLP_RETRY_DELAY_SECONDS,
+            renderMode = IntConfigurable.RenderMode.TextField,
+            describe = {
+                "${it}s".asStringSource()
+            },
+        )
+    }
+
     fun dynamicPartDownloadConfig(appRepository: BaseAppRepository): BooleanConfigurable {
         return BooleanConfigurable(
             title = Res.string.settings_dynamic_part_creation.asStringSource(),

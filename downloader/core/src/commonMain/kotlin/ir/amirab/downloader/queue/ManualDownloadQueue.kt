@@ -23,10 +23,12 @@ class ManualDownloadQueue(
 ) {
 
     private var booted = guardedEntry()
+    private val queueLock = Any()
 
     // how many downloads can be active at the same time
     // 0 or fewer means unlimited!
     // this is protected with a set method
+    @Volatile
     private var maxConcurrent = Int.MAX_VALUE
 
     // downloads that are currently active
@@ -104,14 +106,16 @@ class ManualDownloadQueue(
     }
 
     private fun actualShake(): Boolean {
-        val activeItems = activeItems
-        val maxConcurrent = maxConcurrent
-        if (activeItems.size < maxConcurrent) {
-            extend()
-        } else if (activeItems.size > maxConcurrent) {
-            trim()
+        synchronized(queueLock) {
+            val activeItems = activeItems
+            val maxConcurrent = maxConcurrent
+            if (activeItems.size < maxConcurrent) {
+                extend()
+            } else if (activeItems.size > maxConcurrent) {
+                trim()
+            }
+            return true
         }
-        return true
     }
 
     // If multiple downloads are canceled at the same time, multiple `shake` calls may occur.
@@ -301,23 +305,27 @@ class ManualDownloadQueue(
     }
 
     fun clearQueue() {
-        trimmedItems.clear()
-        clearActiveItems()
-        clearTotalItems()
+        synchronized(queueLock) {
+            trimmedItems.clear()
+            clearActiveItems()
+            clearTotalItems()
+        }
     }
 
     fun removeFromQueue(ids: Set<Long>) {
-        totalItemsFlow.update {
-            it.filter { id ->
-                id !in ids
+        synchronized(queueLock) {
+            totalItemsFlow.update {
+                it.filter { id ->
+                    id !in ids
+                }
             }
-        }
-        activeItemsFlow.update {
-            it.filter {
-                it !in ids
+            activeItemsFlow.update {
+                it.filter {
+                    it !in ids
+                }
             }
+            trimmedItems.removeAll(ids)
         }
-        trimmedItems.removeAll(ids)
     }
 
     fun removeFromQueue(id: Long) {
@@ -325,13 +333,13 @@ class ManualDownloadQueue(
     }
 
     fun resume(item: Long) {
-        totalItemsFlow.update {
-            it + item
+        synchronized(queueLock) {
+            totalItemsFlow.update {
+                if (item in it) it else it + item
+            }
+            // immediately shake the queue under the same lock so rapid Download clicks cannot race
+            actualShake()
         }
-        shake(
-            // immediately shake the queue
-            delayed = false
-        )
     }
 
     // called by user

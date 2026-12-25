@@ -10,6 +10,7 @@ class YtDlpItemToCredentialMapper : CredentialAndItemMapper<YtDlpDownloadCredent
             link = item.link,
             downloadPage = item.downloadPage,
             formatPreset = item.formatPreset,
+            cookiesTxt = item.cookiesTxt,
         )
     }
 

@@ -32,7 +32,7 @@ class YtDlpLinkChecker(
 
     override suspend fun actualCheck(credentials: YtDlpDownloadCredentials): YtDlpResponseInfo {
         val preset = YtDlpPreset.fromId(credentials.formatPreset)
-        return YtDlpResponseInfo(client.fetchInfo(credentials.link, preset))
+        return YtDlpResponseInfo(client.fetchInfo(credentials.link, preset, credentials.cookiesTxt))
     }
 
     companion object {

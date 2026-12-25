@@ -10,6 +10,8 @@ import kotlinx.serialization.Serializable
 interface IYtDlpCredentials : IDownloadCredentials {
     /** id của [YtDlpPreset] */
     val formatPreset: String
+    /** nội dung cookies Netscape tạm cho yt-dlp (tùy chọn, tự xóa sau khi tải xong) */
+    val cookiesTxt: String?
 }
 
 @Serializable
@@ -18,6 +20,7 @@ data class YtDlpDownloadCredentials(
     override val link: String,
     override val downloadPage: String? = null,
     override val formatPreset: String = YtDlpPreset.Default.id,
+    override val cookiesTxt: String? = null,
 ) : IYtDlpCredentials {
     override fun copy(
         link: Option<String>,

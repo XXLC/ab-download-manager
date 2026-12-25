@@ -26,6 +26,7 @@ data class YtDlpDownloadItem(
     override var speedLimit: Long = 0,
     override var fileChecksum: String? = null,
     override var formatPreset: String = YtDlpPreset.Default.id,
+    override var cookiesTxt: String? = null,
 ) : IDownloadItem, IYtDlpCredentials {
     override fun copy(
         id: Option<Long>,
@@ -83,6 +84,7 @@ data class YtDlpDownloadItem(
                 link = credentials.link
                 downloadPage = credentials.downloadPage
                 formatPreset = credentials.formatPreset
+                cookiesTxt = credentials.cookiesTxt
             }
         } else {
             this
@@ -118,6 +120,7 @@ data class YtDlpDownloadItem(
                 speedLimit = speedLimit,
                 fileChecksum = fileChecksum,
                 formatPreset = credentials.formatPreset,
+                cookiesTxt = credentials.cookiesTxt,
             )
         }
     }
@@ -138,4 +141,5 @@ fun YtDlpDownloadItem.applyFrom(other: YtDlpDownloadItem) {
     speedLimit = other.speedLimit
     fileChecksum = other.fileChecksum
     formatPreset = other.formatPreset
+    cookiesTxt = other.cookiesTxt
 }

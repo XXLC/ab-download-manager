@@ -28,6 +28,8 @@ interface BaseAppSettingsStorage :
     val useSparseFileAllocation: MutableStateFlow<Boolean>
     val useAverageSpeed: MutableStateFlow<Boolean>
     val maxDownloadRetryCount: MutableStateFlow<Int>
+    val ytDlpMaxRetryCount: MutableStateFlow<Int>
+    val ytDlpRetryDelaySeconds: MutableStateFlow<Int>
     val showDownloadProgressDialog: MutableStateFlow<Boolean>
     val showDownloadCompletionDialog: MutableStateFlow<Boolean>
     val useSpeedLimit: MutableStateFlow<SpeedLimitMode>

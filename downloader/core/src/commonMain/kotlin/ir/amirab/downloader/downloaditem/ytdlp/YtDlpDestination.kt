@@ -20,11 +20,19 @@ class YtDlpDestination(
     /** Tệp yt-dlp ghi đường dẫn kết quả cuối cùng vào, nằm trong thư mục tạm. */
     val resultFile: File get() = File(tempDirectory, RESULT_FILE_NAME)
 
+    /** Thư mục cache riêng cho từng lượt tải để nhiều tiến trình yt-dlp không ghi đè/khóa lẫn nhau trên Windows. */
+    val cacheDirectory: File get() = File(tempDirectory, CACHE_DIR_NAME)
+
+    /** Tệp cookies Netscape tạm cho lượt tải này (nằm trong thư mục tạm, tự xóa khi hoàn tất/dọn dẹp). */
+    val cookiesFile: File get() = File(tempDirectory, COOKIES_FILE_NAME)
+
     /** Dung lượng đã có trên đĩa, dùng để hiển thị tiến độ của tải xuống dở sau khi mở lại app. */
     fun sizeOnDisk(): Long {
         if (outputFile.exists()) return outputFile.length()
+        val cacheDir = cacheDirectory
         return tempDirectory.walkTopDown()
-            .filter { it.isFile && it != resultFile }
+            .onEnter { it != cacheDir }
+            .filter { it.isFile && it != resultFile && it != cookiesFile }
             .sumOf { it.length() }
     }
 
@@ -35,6 +43,7 @@ class YtDlpDestination(
     fun prepareDestinationFolder() {
         prepareDestinationFolder(outputFile)
         tempDirectory.mkdirs()
+        cacheDirectory.mkdirs()
     }
 
     override fun getWriterFor(part: DownloadPart): DestWriter {
@@ -48,5 +57,7 @@ class YtDlpDestination(
 
     private companion object {
         const val RESULT_FILE_NAME = "final-path.txt"
+        const val CACHE_DIR_NAME = "cache"
+        const val COOKIES_FILE_NAME = "cookies.txt"
     }
 }

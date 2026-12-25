@@ -65,6 +65,7 @@ fun IDownloadCredentialsFromIntegration.toAddDownloadCredentialsInUi(): AddDownl
                 link = integrationCredentials.link,
                 downloadPage = integrationCredentials.downloadPage,
                 formatPreset = integrationCredentials.formatPreset,
+                cookiesTxt = integrationCredentials.cookiesTxt,
             )
         }
     }

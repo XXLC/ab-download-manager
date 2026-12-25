@@ -12,7 +12,11 @@ interface YtDlpClient {
     suspend fun installedVersion(): String?
 
     /** Lấy thông tin video mà không tải. */
-    suspend fun fetchInfo(link: String, preset: YtDlpPreset): YtDlpMediaInfo
+    suspend fun fetchInfo(
+        link: String,
+        preset: YtDlpPreset,
+        cookiesTxt: String? = null,
+    ): YtDlpMediaInfo
 
     /**
      * Tải và chạy đến khi xong. Hủy coroutine sẽ dừng yt-dlp (kèm cả tiến trình con).
@@ -41,8 +45,12 @@ data class YtDlpDownloadRequest(
     val outputDirectory: File,
     /** thư mục riêng của lượt tải này cho tệp tạm và tệp dở của yt-dlp */
     val tempDirectory: File,
+    /** thư mục cache riêng của lượt tải này để tránh xung đột khóa tệp cache giữa các tiến trình yt-dlp chạy song song */
+    val cacheDirectory: File,
     /** tệp để yt-dlp ghi đường dẫn kết quả cuối cùng vào, nằm trong [tempDirectory] */
     val resultFile: File,
+    /** tệp cookies Netscape tạm nếu lượt tải cần cookie (ví dụ Bilibili), null nếu không dùng */
+    val cookiesFile: File? = null,
     /** tên tệp không có phần mở rộng, yt-dlp sẽ tự thêm đuôi theo [preset] */
     val baseName: String,
     val connections: Int,
@@ -50,7 +58,9 @@ data class YtDlpDownloadRequest(
     val speedLimit: Long,
 )
 
-class YtDlpException(message: String, cause: Throwable? = null) : IOException(message, cause)
+open class YtDlpException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+class YtDlpNotFoundException(message: String) : YtDlpException(message)
 
 data class YtDlpResponseInfo(
     val mediaInfo: YtDlpMediaInfo,

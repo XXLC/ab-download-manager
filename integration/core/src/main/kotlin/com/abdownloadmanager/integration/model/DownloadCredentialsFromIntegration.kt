@@ -39,6 +39,8 @@ data class YtDlpDownloadCredentialsFromIntegration(
     override val suggestedName: String? = null,
     /** id của preset yt-dlp: best, 1080, 720, 480, audio */
     val formatPreset: String = "best",
+    /** nội dung cookies định dạng Netscape (tùy chọn, dùng tạm cho Bilibili/trang yêu cầu cookie) */
+    val cookiesTxt: String? = null,
 ) : IDownloadCredentialsFromIntegration
 
 @Serializable

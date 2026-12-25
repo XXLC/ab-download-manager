@@ -235,7 +235,14 @@ val downloaderModule = module {
         )
     }
     single<YtDlpClient> {
-        ProcessYtDlpClient()
+        val proxyStrategyProvider: Lazy<ProxyStrategyProvider> = inject()
+        val systemProxySelectorProvider: Lazy<SystemProxySelectorProvider> = inject()
+        val autoConfigurableProxyProvider: Lazy<AutoConfigurableProxyProvider> = inject()
+        ProcessYtDlpClient(
+            proxyStrategyProvider = { proxyStrategyProvider.value },
+            systemProxySelectorProvider = { systemProxySelectorProvider.value },
+            autoConfigurableProxyProvider = { autoConfigurableProxyProvider.value },
+        )
     }
     single {
         YtDlpDownloader(get())
